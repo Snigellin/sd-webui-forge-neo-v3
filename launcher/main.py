@@ -15,9 +15,10 @@ def _ensure_dependencies():
         return
 
     REQUIRED = [
-        ("PyQt6",      "PyQt6"),
-        ("PyYAML",     "yaml"),
+        ("PyQt6",       "PyQt6"),
+        ("PyYAML",      "yaml"),
         ("pyinstaller", "PyInstaller"),
+        ("psutil",      "psutil"),  # 硬件监控（内存/进程检测）依赖
     ]
     missing = []
     for pip_name, mod_name in REQUIRED:
@@ -58,6 +59,12 @@ def _ensure_dependencies():
                 print("请手动运行 launcher/启动器依赖.bat 安装依赖")
     except Exception as e:
         print(f"❌ 依赖安装异常: {e}")
+
+
+# 关键修复：必须在 import PyQt6 之前先检查并自动安装依赖。
+# 原实现只在 main() 里调用，但 PyQt6 的 import 位于模块顶层，
+# 缺依赖时 import 直接抛 ModuleNotFoundError，自动安装永远执行不到。
+_ensure_dependencies()
 
 
 from PyQt6.QtWidgets import QApplication, QMessageBox, QDialog, QVBoxLayout, QTextEdit, QPushButton, QLabel

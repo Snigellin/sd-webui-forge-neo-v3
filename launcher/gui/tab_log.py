@@ -373,7 +373,8 @@ class LogTab(QWidget):
             
             try:
                 # 使用 WebUI 的 Python 环境清理显存
-                python_exe = os.path.join(BASE_DIR, "system", "python", "python.exe")
+                from core.paths import get_python_exe
+                python_exe = get_python_exe()
                 
                 if os.path.exists(python_exe):
                     # 创建清理脚本

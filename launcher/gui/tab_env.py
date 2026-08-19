@@ -492,7 +492,8 @@ class EnvTab(QWidget):
         
         index = self.dir_combo.currentIndex()
         if index == 0:  # Python 目录
-            python_dir = os.path.join(BASE_DIR, "system", "python")
+            from core.paths import get_python_exe
+            python_dir = os.path.dirname(get_python_exe())
             if os.path.exists(python_dir):
                 subprocess.Popen(f'explorer "{python_dir}"')
 
@@ -502,7 +503,8 @@ class EnvTab(QWidget):
         from core.paths import BASE_DIR
         
         cmd_index = self.cmd_combo.currentIndex()
-        python_exe = os.path.join(BASE_DIR, "system", "python", "python.exe")
+        from core.paths import get_python_exe
+        python_exe = get_python_exe()
         
         if cmd_index == 0:
             # pip 安装包
@@ -595,7 +597,8 @@ class EnvTab(QWidget):
             self.cmd_output.append("▶ 开始清理缓存垃圾...")
             
             # 1. 清理 Python 缓存文件夹
-            python_dir = os.path.join(BASE_DIR, "system", "python")
+            from core.paths import get_python_exe
+            python_dir = os.path.dirname(get_python_exe())
             ps1_command = f"Get-ChildItem -Path '{python_dir}' -Include __pycache__ -Recurse -Directory | Remove-Item -Recurse -Force"
             self.cmd_output.append(f"▶ 执行命令：PowerShell 清理 __pycache__")
             
