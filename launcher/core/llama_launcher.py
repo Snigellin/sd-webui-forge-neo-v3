@@ -9,6 +9,7 @@ from core.paths import BASE_DIR
 
 LLAMA_DIR = os.path.join(BASE_DIR, "llama.cpp")
 LLAMA_SERVER = os.path.join(LLAMA_DIR, "llama-server.exe")
+LLAMA_EXE = os.path.join(LLAMA_DIR, "llama.exe")  # 新版 llama.cpp 统一二进制（子命令 serve）
 MODELS_DIR = os.path.join(LLAMA_DIR, "models")
 # Shared port config file for WebUI plugin reading
 LLAMA_PORT_FILE = os.path.join(BASE_DIR, "launcher", "llama_port.json")
@@ -105,8 +106,13 @@ class LlamaWorker(QThread):
         except Exception as e:
             self.log_line.emit(f"⚠️ 写入共享端口配置失败: {e}")
 
-        if not os.path.exists(LLAMA_SERVER):
-            self.log_line.emit(f"❌ llama-server.exe not found at {LLAMA_SERVER}, please install llama.cpp manually")
+        # 兼容新旧 llama.cpp：优先旧版 llama-server.exe，否则使用新版 llama.exe serve
+        if os.path.exists(LLAMA_SERVER):
+            server_exe, sub_cmd = LLAMA_SERVER, []
+        elif os.path.exists(LLAMA_EXE):
+            server_exe, sub_cmd = LLAMA_EXE, ["serve"]
+        else:
+            self.log_line.emit(f"❌ 未找到 llama-server.exe / llama.exe（{LLAMA_DIR}），请先安装 llama.cpp")
             self.finished.emit(1)
             return
 
@@ -121,7 +127,8 @@ class LlamaWorker(QThread):
         self.log_line.emit(f"🚀 正在启动模型: {selected['name']} → 端口 {port}")
 
         cmd = [
-            LLAMA_SERVER,
+            server_exe,
+            *sub_cmd,
             "--model", selected["path"],
             "--host", "0.0.0.0",
             "--port", str(port),

@@ -292,7 +292,7 @@ class CommandsTab(QWidget):
             [
                 (
                     "清理 Python 缓存",
-                    r'for /d /r "D:\ai\sd-webui-forge-neo-v3" %d in (__pycache__) do @if exist "%d" rd /s /q "%d"',
+                    f'for /d /r "{BASE_DIR}" %d in (__pycache__) do @if exist "%d" rd /s /q "%d"',
                     "递归删除项目中的所有 __pycache__ 文件夹\n用于清理 Python 编译缓存"
                 ),
                 (

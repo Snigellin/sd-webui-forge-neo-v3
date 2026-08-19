@@ -584,21 +584,6 @@ class LaunchTab(QWidget):
             row.addWidget(lbl_text, 1)
             layout.addLayout(row)
 
-        # 分隔线
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"background: {COLORS['border']}; max-height: 1px;")
-        layout.addWidget(sep)
-
-        # 底部署名
-        footnote = QHBoxLayout()
-        footnote.setSpacing(8)
-        lbl_disclaimer = QLabel("非盈利开源软件")
-        lbl_disclaimer.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 9px; background: transparent;")
-        footnote.addWidget(lbl_disclaimer)
-        footnote.addStretch()
-        layout.addLayout(footnote)
-
         return frame
 
     def _secondary_btn_style(self) -> str:

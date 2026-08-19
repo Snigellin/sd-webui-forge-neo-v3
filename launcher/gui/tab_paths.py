@@ -496,7 +496,7 @@ class PathsTab(QWidget):
         path = QFileDialog.getExistingDirectory(
             self,
             "选择 ComfyUI 的 models 目录",
-            "D:\\ai"
+            BASE_DIR
         )
         
         if path:
