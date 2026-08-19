@@ -119,6 +119,11 @@ def make_checkpoint_manager_ui():
     ui_vae.input(modules_change, inputs=[ui_vae, ui_forge_preset], queue=False, show_progress=False)
     ui_forge_unet_dtype.input(dtype_change, inputs=[ui_forge_unet_dtype, ui_forge_preset], queue=False, show_progress=False)
 
+    # --- 当前提供商的 key（一律从 per-provider map 读取） ---
+    def _current_provider_api_key() -> str:
+        provider = shared.opts.forge_api_provider or ""
+        return ((shared.opts.forge_api_keys_map or {}).get(provider, "") or "").strip()
+
     # --- API model section ---
     ui_api_provider = gr.Dropdown(
         label="API Provider",
@@ -129,16 +134,18 @@ def make_checkpoint_manager_ui():
 
     ui_api_key = gr.Textbox(
         label="API Key",
-        value="",
+        value=lambda: _current_provider_api_key(),  # 按当前 Provider 从 per-provider map 读取
         placeholder="输入你的 API Key 或 Token",
-        type="password",
+        type="text",  # 明文显示密钥（按需求不再遮蔽）
+        lines=1,      # 仅一行
+        max_lines=1,  # 不允许换行
         elem_id="forge_api_key",
     )
 
     ui_api_model = gr.Dropdown(
         label="API Model",
-        choices=[],
-        value=None,
+        choices=[],  # gradio 4 的 choices 必须为静态列表，运行时用 gr.update 填充
+        value=lambda: ((shared.opts.forge_api_models_map or {}).get(shared.opts.forge_api_provider or "", {}) or {}).get("model", None),
         elem_id="forge_api_model",
     )
 
@@ -159,6 +166,24 @@ def make_checkpoint_manager_ui():
     ui_api_key.visible = is_api_mode
     ui_api_model.visible = is_api_mode
     ui_api_model_refresh.visible = is_api_mode
+
+    # --- 每个 Provider 独立 key：迁移旧值 + 启动时同步当前提供商 ---
+    _keys_map = dict(shared.opts.forge_api_keys_map or {})
+    if not _keys_map and getattr(shared.opts, "forge_api_key", ""):
+        # 旧版单值 key 归入 openai 提供商（此前在前端 openai 下输入）
+        _keys_map = {"openai": shared.opts.forge_api_key}
+        shared.opts.set("forge_api_keys_map", _keys_map)
+    _models_map = dict(shared.opts.forge_api_models_map or {})
+    if not _models_map and getattr(shared.opts, "forge_api_model", ""):
+        # 旧版单值模型归入当前提供商
+        _models_map = {shared.opts.forge_api_provider or "": {"models": [], "model": shared.opts.forge_api_model}}
+        shared.opts.set("forge_api_models_map", _models_map)
+    # 当前提供商的 key 同步到 forge_api_key（未配置则为空，避免串用其他供应商的 key）
+    _cur_provider = shared.opts.forge_api_provider or ""
+    _target_key = _keys_map.get(_cur_provider, "") if _keys_map else ""
+    if getattr(shared.opts, "forge_api_key", "") != _target_key:
+        shared.opts.set("forge_api_key", _target_key)
+        shared.opts.save(shared.config_filename)
 
     # --- Wire mode toggle ---
     def on_mode_change(mode: str):
@@ -190,9 +215,17 @@ def make_checkpoint_manager_ui():
         if provider is None:
             provider = "modelscope"
         shared.opts.set("forge_api_provider", provider)
-        api_key = get_session_api_key() or ""
+        # 读取该提供商自己的 key（per-provider map；未配置则为空白），同步到会话与 forge_api_key
+        api_key = _current_provider_api_key()
+        set_session_api_key(api_key)
+        if getattr(shared.opts, "forge_api_key", "") != api_key:
+            shared.opts.set("forge_api_key", api_key)
+            shared.opts.save(shared.config_filename)
+        # 加载该供应商已固化保存的模型列表与选中项（不重新请求 API，仅点刷新才重新获取）
+        models_map = shared.opts.forge_api_models_map or {}
+        entry = models_map.get(provider) or {}
         return [
-            gr.update(choices=[], value=None),
+            gr.update(choices=list(entry.get("models", []) or []), value=entry.get("model", None)),
             gr.update(value=api_key),
         ]
 
@@ -205,8 +238,17 @@ def make_checkpoint_manager_ui():
     )
 
     def on_api_model_change(model: str):
-        if model:
-            shared.opts.set("forge_api_model", model)
+        try:
+            provider = shared.opts.forge_api_provider or ""
+            models_map = dict(shared.opts.forge_api_models_map or {})
+            entry = dict(models_map.get(provider) or {})
+            entry["model"] = model or ""
+            models_map[provider] = entry
+            shared.opts.set("forge_api_models_map", models_map)
+            shared.opts.set("forge_api_model", model or "")
+            shared.opts.save(shared.config_filename)
+        except Exception as e:
+            print(f"⚠️ API Model 保存到配置失败: {e}")
 
     ui_api_model.change(
         fn=on_api_model_change,
@@ -215,9 +257,18 @@ def make_checkpoint_manager_ui():
         show_progress=False,
     )
 
-    # --- Save API key on change (in-memory only) ---
+    # --- Save API key on change (按当前 Provider 独立保存 + 持久化) ---
     def on_api_key_save(key: str):
         set_session_api_key(key)
+        try:
+            provider = shared.opts.forge_api_provider or ""
+            keys_map = dict(shared.opts.forge_api_keys_map or {})
+            keys_map[provider] = key or ""
+            shared.opts.set("forge_api_keys_map", keys_map)
+            shared.opts.set("forge_api_key", key or "")
+            shared.opts.save(shared.config_filename)  # config.json 已被 gitignore，不会入库
+        except Exception as e:
+            print(f"⚠️ API Key 保存到配置失败: {e}")
 
     ui_api_key.change(
         fn=on_api_key_save,
@@ -236,7 +287,9 @@ def make_checkpoint_manager_ui():
         models, from_api = fetch_models_from_api(provider, api_key)
         # Store API key in memory (not persisted to disk)
         set_session_api_key(api_key)
-        current_model = shared.opts.forge_api_model or ""
+        models_map = shared.opts.forge_api_models_map or {}
+        entry = models_map.get(provider) or {}
+        current_model = entry.get("model") or shared.opts.forge_api_model or ""
         if current_model in models:
             value = current_model
         else:
@@ -248,6 +301,15 @@ def make_checkpoint_manager_ui():
                 gr.Info(f"已加载预设模型列表（{len(models)} 个）")
         else:
             gr.Info("未获取到模型，请检查 API Key 和网络连接，查看运行日志获取详细信息")
+        # 固化存储：模型列表与选中项按提供商保存；切换供应商时直接复用，仅点刷新才重新获取
+        try:
+            models_map = dict(shared.opts.forge_api_models_map or {})
+            models_map[provider] = {"models": models, "model": value}
+            shared.opts.set("forge_api_models_map", models_map)
+            shared.opts.set("forge_api_model", value or "")
+            shared.opts.save(shared.config_filename)
+        except Exception as e:
+            print(f"⚠️ API Model 固化存储失败: {e}")
         return gr.update(choices=models, value=value)
 
     ui_api_model_refresh.click(
@@ -256,6 +318,16 @@ def make_checkpoint_manager_ui():
         outputs=[ui_api_model],
         queue=False,
         show_progress=True,
+    )
+
+    # 启动时从配置加载当前供应商已固化的模型列表与选中项
+    Context.root_block.load(
+        fn=lambda: gr.update(
+            choices=list(((shared.opts.forge_api_models_map or {}).get(shared.opts.forge_api_provider or "", {}) or {}).get("models", []) or []),
+            value=((shared.opts.forge_api_models_map or {}).get(shared.opts.forge_api_provider or "", {}) or {}).get("model", None),
+        ),
+        outputs=[ui_api_model],
+        queue=False,
     )
 
 

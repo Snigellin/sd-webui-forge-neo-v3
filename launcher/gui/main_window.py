@@ -696,7 +696,15 @@ class MainWindow(QMainWindow):
         
         # 2. 启动新的进程
         self.tab_log.append_line("[重新启动] 正在启动新进程...")
+        # 记住当前页面：重启后保持原页面，不强制切回主控台
+        try:
+            current_tab = self.stack.currentIndex()
+        except Exception:
+            current_tab = 0
         self._on_launch()
+        # 恢复原页面
+        if current_tab != 0:
+            self._switch_tab(current_tab)
 
     def _on_update_kernel(self):
         """Pull the latest project code from git"""

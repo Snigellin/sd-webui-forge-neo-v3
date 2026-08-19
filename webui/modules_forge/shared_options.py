@@ -13,6 +13,9 @@ def register(options_templates, options_section, OptionInfo):
                 "forge_api_provider": OptionInfo("modelscope"),
                 "forge_api_key": OptionInfo(""),
                 "forge_api_model": OptionInfo(""),
+                "forge_api_keys_map": OptionInfo({}),  # 每个 API Provider 独立的 key（provider -> key）
+                "forge_api_models_map": OptionInfo({}),  # 每个 API Provider 独立的模型列表与选中项（provider -> {models, model}）
+                "novelai_gateway_url": OptionInfo("http://127.0.0.1:18787"),
             },
         )
     )

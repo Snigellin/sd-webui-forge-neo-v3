@@ -1845,3 +1845,16 @@ div.xyz_entries button.secondary {
     max-width: 24px !important;
     max-height: 24px !important;
 }
+
+/* ============================================================
+   API Key 输入框：固定宽度、单行、超长内容不换行不显示
+   ============================================================ */
+#forge_api_key textarea,
+#forge_api_key input {
+    width: 320px !important;
+    max-width: 320px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    resize: none !important;
+}

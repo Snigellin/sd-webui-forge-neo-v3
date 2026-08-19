@@ -799,6 +799,9 @@ def _process_images_via_api(p: StableDiffusionProcessing) -> Processed:
 
     provider = getattr(opts, "forge_api_provider", "modelscope")
     api_key = get_session_api_key()
+    if not api_key:
+        # 会话 key 只在 Quicksettings 手动输入时写入；支持直接从配置读取（如 forge_api_key 持久化在 config.json）
+        api_key = getattr(opts, "forge_api_key", "") or ""
     api_model = getattr(opts, "forge_api_model", "")
 
     prompt = p.prompt if isinstance(p.prompt, str) else (p.prompt[0] if p.prompt else "")

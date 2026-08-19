@@ -41,6 +41,11 @@ DEFAULT_CONFIG = {
         "port": 8188,
         "python": "",
     },
+    "novelai": {
+        "enabled": False,
+        "port": 18787,
+        "path": "NovelAI2api\\server.exe",
+    },
     "paths": {
         "ckpt_dir": "",
         "diffusion_models_dir": "",
@@ -67,6 +72,8 @@ def load_config() -> dict:
             merged["llama"] = {**DEFAULT_CONFIG["llama"], **data.get("llama", {})}
             # deep-merge comfyui config
             merged["comfyui"] = {**DEFAULT_CONFIG["comfyui"], **data.get("comfyui", {})}
+            # deep-merge novelai config
+            merged["novelai"] = {**DEFAULT_CONFIG["novelai"], **data.get("novelai", {})}
             return merged
         except Exception:
             # 配置损坏，备份后用默认值

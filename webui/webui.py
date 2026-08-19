@@ -41,9 +41,11 @@ def _handle_exception(request: Request, e: Exception):
 
 def create_api(app):
     from modules.api.api import Api
+    from modules.api.nai_api import NaiApi
     from modules.call_queue import queue_lock
 
     api = Api(app, queue_lock)
+    NaiApi(api, queue_lock)  # NovelAI 兼容端点（转发到本地 NovelAI2api 网关）
     return api
 
 

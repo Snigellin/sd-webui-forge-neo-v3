@@ -103,6 +103,7 @@ class ApiProvider(Enum):
     dashscope = 2
     pixapi = 3
     openai = 4
+    novelai = 5
 
     @staticmethod
     def choices() -> list[str]:
@@ -115,6 +116,7 @@ class ApiProvider(Enum):
             "dashscope": "DashScope (Qwen-Image)",
             "pixapi": "Pixapi.ai",
             "openai": "OpenAI (GPT-Image)",
+            "novelai": "NovelAI",
         }
         return names.get(name, name)
 
@@ -162,6 +164,18 @@ API_PROVIDER_CONFIGS = {
             "dall-e-2",
         ],
     },
+    "novelai": {
+        "api_root": "https://image.novelai.net",
+        "base_url": "https://image.novelai.net/ai/generate-image",
+        "doc_url": "https://docs.novelai.net/image/generate.html",
+        "fallback_models": [
+            "nai-diffusion-4-5-full",
+            "nai-diffusion-4-5-curated",
+            "nai-diffusion-4-full",
+            "nai-diffusion-4-curated",
+            "nai-diffusion-3",
+        ],
+    },
 }
 
 
@@ -176,8 +190,8 @@ def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]
     if not api_root or not api_key:
         return [], False
 
-    # ModelScope and DashScope use curated model lists, not /v1/models
-    if provider in ("modelscope", "dashscope"):
+    # ModelScope / DashScope / NovelAI use curated model lists, not /v1/models
+    if provider in ("modelscope", "dashscope", "novelai"):
         fallback = config.get("fallback_models", [])
         return fallback, False
 
@@ -540,6 +554,71 @@ def call_api_openai(prompt: str, negative_prompt: str, api_key: str, model: str,
     return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
 
 
+NAI_DEFAULT_UC = "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, artist name"
+
+
+def call_api_novelai(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """通过本地 NovelAI2api 网关调用 NovelAI 生成图片。
+
+    适配 NovelAI 私有行为:
+      - seed 在上游参数 schema 中是 uint64，负数非法；0 表示随机
+      - negative_prompt 为空时 v4/v4.5 模型不会返回图片，需用官方默认 UC 兜底
+    """
+    import base64 as _b64
+
+    gateway = os.environ.get("NOVELAI_GATEWAY_URL", "http://127.0.0.1:18787").rstrip("/")
+    neg = (negative_prompt or "").strip() or NAI_DEFAULT_UC
+
+    payload = {
+        "prompt": (prompt or "").strip(),
+        "negative_prompt": neg,
+        "model": model or "nai-diffusion-4-5-full",
+        "action": "generate",
+        "width": width or 1024,
+        "height": height or 1024,
+        "steps": 28,
+        "scale": 5,
+        "sampler": "k_euler_ancestral",
+        "n_samples": max(1, (n_iter or 1) * (batch_size or 1)),
+        "seed": 0,
+    }
+
+    session = _make_session()
+    try:
+        resp = session.post(
+            f"{gateway}/api/image/generate",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            timeout=300,
+        )
+    except requests.exceptions.ConnectionError as e:
+        logger.error(f"NovelAI gateway connection error: {e}")
+        raise RuntimeError(f"NovelAI 网关不可达: {gateway}（请确认 NovelAI2api 已随 WebUI 启动）: {e}")
+    except requests.exceptions.Timeout as e:
+        logger.error(f"NovelAI gateway timeout: {e}")
+        raise RuntimeError(f"NovelAI 网关超时: {e}")
+
+    if resp.status_code >= 400:
+        raise RuntimeError(f"NovelAI 网关错误 {resp.status_code}: {resp.text[:500]}")
+
+    try:
+        result = resp.json()
+    except Exception as e:
+        raise RuntimeError(f"NovelAI 网关响应解析失败: {e}")
+
+    images = []
+    for img in result.get("data", {}).get("images", []) or []:
+        b64 = img.get("base64")
+        if b64:
+            try:
+                images.append(Image.open(BytesIO(_b64.b64decode(b64))))
+            except Exception as e:
+                logger.warning(f"NovelAI image decode failed: {e}")
+    if not images:
+        raise RuntimeError("NovelAI 未返回图片（网关返回空图）")
+    return images
+
+
 def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
     if provider == "modelscope":
         return call_api_modelscope(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
@@ -549,5 +628,7 @@ def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key:
         return call_api_pixapi(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "openai":
         return call_api_openai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "novelai":
+        return call_api_novelai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     else:
         raise ValueError(f"Unknown API provider: {provider}")

@@ -593,9 +593,6 @@ class LaunchTab(QWidget):
         # 底部署名
         footnote = QHBoxLayout()
         footnote.setSpacing(8)
-        lbl_dev = QLabel("B站: 鸡肉爱土豆 | GitHub: exo101")
-        lbl_dev.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 9px; background: transparent;")
-        footnote.addWidget(lbl_dev)
         lbl_disclaimer = QLabel("非盈利开源软件")
         lbl_disclaimer.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 9px; background: transparent;")
         footnote.addWidget(lbl_disclaimer)
