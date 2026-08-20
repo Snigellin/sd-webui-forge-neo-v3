@@ -104,8 +104,18 @@ class ApiProvider(Enum):
     pixapi = 3
     openai = 4
     novelai = 5
-    custom = 6
     zhipu = 7
+    doubao = 8
+    gemini = 9
+    baidu = 10
+    hunyuan = 11
+    spark = 12
+    siliconflow = 13
+    nvidia_nim = 14
+    stability = 15
+    minimax = 16
+    ideogram = 17
+    custom = 6
 
     @staticmethod
     def choices() -> list[str]:
@@ -121,8 +131,18 @@ class ApiProvider(Enum):
             "pixapi": "Pixapi.ai",
             "openai": "OpenAI (GPT-Image)",
             "novelai": "NovelAI",
-            "custom": "自定义提供商",
             "zhipu": "智谱 (BigModel)",
+            "doubao": "豆包 (火山方舟 Seedream)",
+            "gemini": "Gemini",
+            "baidu": "百度千帆 (文心/qwen-image)",
+            "hunyuan": "腾讯混元",
+            "spark": "讯飞星火",
+            "siliconflow": "硅基流动 (SiliconFlow)",
+            "nvidia_nim": "NVIDIA NIM",
+            "stability": "Stability AI",
+            "minimax": "MiniMax",
+            "ideogram": "Ideogram",
+            "custom": "自定义提供商",
         }
         return names.get(name, name)
 
@@ -198,6 +218,96 @@ API_PROVIDER_CONFIGS = {
             "cogview-3-flash",
         ],
     },
+    "doubao": {
+        "api_root": "https://ark.cn-beijing.volces.com/api/v3",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+        "doc_url": "https://www.volcengine.com/docs/82379",
+        "fallback_models": [
+            "doubao-seedream-3-0-t2i",
+        ],
+    },
+    "gemini": {
+        "api_root": "https://generativelanguage.googleapis.com/v1beta",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/models",
+        "doc_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+        "fallback_models": [
+            "gemini-2.0-flash-preview-image-generation",
+            "gemini-2.5-flash-image",
+        ],
+    },
+    "baidu": {
+        "api_root": "https://qianfan.baidubce.com/v2",
+        "base_url": "https://qianfan.baidubce.com/v2/images/generations",
+        "doc_url": "https://cloud.baidu.com/doc/qianfan-api/s/8m7u6un8a",
+        "fallback_models": [
+            "qwen-image",
+            "ernie-image",
+            "flux.1-schnell",
+        ],
+    },
+    "hunyuan": {
+        "api_root": "https://api.hunyuan.cloud.tencent.com/v1",
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1/images/generations",
+        "doc_url": "https://cloud.tencent.com/document/product/1668",
+        "fallback_models": [
+            "hunyuan-image",
+            "hunyuan-image-3",
+        ],
+    },
+    "spark": {
+        "api_root": "https://spark-api-open.xf-yun.com/v1",
+        "base_url": "https://spark-api-open.xf-yun.com/v1/images/generations",
+        "doc_url": "https://www.xfyun.cn/doc/spark/ImageGeneration.html",
+        "fallback_models": [
+            "spark-image",
+        ],
+    },
+    "siliconflow": {
+        "api_root": "https://api.siliconflow.cn/v1",
+        "base_url": "https://api.siliconflow.cn/v1/images/generations",
+        "doc_url": "https://docs.siliconflow.cn/cn/api-reference/images/images-generations",
+        "fallback_models": [
+            "Qwen/Qwen-Image",
+            "black-forest-labs/FLUX.1-schnell",
+            "Kwai-Kolors/Kolors",
+        ],
+    },
+    "nvidia_nim": {
+        "api_root": "https://integrate.api.nvidia.com/v1",
+        "base_url": "https://integrate.api.nvidia.com/v1/images/generations",
+        "doc_url": "https://build.nvidia.com",
+        "fallback_models": [
+            "stabilityai/sdxl-turbo",
+            "black-forest-labs/flux.1-schnell",
+        ],
+    },
+    "stability": {
+        "api_root": "https://api.stability.ai/v2beta",
+        "base_url": "https://api.stability.ai/v2beta/stable-image/generate/ultra",
+        "doc_url": "https://platform.stability.ai/docs/api-reference",
+        "fallback_models": [
+            "ultra",
+            "core",
+            "sd3-large",
+        ],
+    },
+    "minimax": {
+        "api_root": "https://api.minimax.chat/v1",
+        "base_url": "https://api.minimax.chat/v1/image_generation",
+        "doc_url": "https://platform.minimaxi.com/document/Image",
+        "fallback_models": [
+            "image-01",
+        ],
+    },
+    "ideogram": {
+        "api_root": "https://api.ideogram.ai",
+        "base_url": "https://api.ideogram.ai/generate",
+        "doc_url": "https://developer.ideogram.ai/api-reference/operation/create-generations",
+        "fallback_models": [
+            "V_2",
+            "V_2_TURBO",
+        ],
+    },
 }
 
 
@@ -216,8 +326,8 @@ def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]
     if not api_root or not api_key:
         return [], False
 
-    # ModelScope / DashScope / NovelAI / Zhipu use curated model lists, not /v1/models
-    if provider in ("modelscope", "dashscope", "novelai", "zhipu"):
+    # 使用预设模型列表的提供商，不走 /v1/models
+    if provider in ("modelscope", "dashscope", "novelai", "zhipu", "doubao", "gemini", "baidu", "hunyuan", "spark", "siliconflow", "nvidia_nim", "stability", "minimax", "ideogram"):
         fallback = config.get("fallback_models", [])
         return fallback, False
 
@@ -714,6 +824,185 @@ def call_api_zhipu(prompt: str, negative_prompt: str, api_key: str, model: str, 
     return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
 
 
+def call_api_doubao(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """豆包（火山方舟 Seedream）：OpenAI 兼容 /images/generations"""
+    config = API_PROVIDER_CONFIGS["doubao"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": n_iter * batch_size,
+        "size": f"{width}x{height}",
+    }
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
+def call_api_gemini(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """Gemini 图像生成：generateContent + inlineData（X-Goog-Api-Key）"""
+    import base64 as _b64
+
+    model = model or "gemini-2.0-flash-preview-image-generation"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    headers = {"X-Goog-Api-Key": api_key, "Content-Type": "application/json"}
+    sess = _make_session()
+    try:
+        resp = sess.post(url, headers=headers, json=payload, timeout=180)
+        resp.raise_for_status()
+        result = resp.json()
+    except requests.exceptions.HTTPError as e:
+        body = e.response.text if e.response is not None else str(e)
+        raise RuntimeError(f"Gemini API error {e.response.status_code if e.response is not None else '?'}: {body}")
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        raise RuntimeError(f"Gemini API 网络错误: {e}")
+
+    images = []
+    try:
+        parts = result["candidates"][0]["content"]["parts"]
+    except Exception:
+        raise RuntimeError(f"Gemini 返回结构异常: {str(result)[:300]}")
+    for p in parts:
+        inline = p.get("inlineData") or {}
+        data = inline.get("data")
+        if data:
+            try:
+                images.append(Image.open(BytesIO(_b64.b64decode(data))))
+            except Exception as e:
+                logger.warning(f"Gemini 图片解码失败: {e}")
+    if not images:
+        raise RuntimeError("Gemini 未返回图片（可能被内容过滤拦截）")
+    return images
+
+
+def call_api_baidu(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """百度千帆 文生图：v2/images/generations（qwen-image / ernie-image / flux.1-schnell）"""
+    config = API_PROVIDER_CONFIGS["baidu"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": n_iter * batch_size,
+    }
+    # negative_prompt 仅 qwen-image 支持
+    if negative_prompt and "qwen-image" in (model or ""):
+        payload["negative_prompt"] = negative_prompt
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
+def call_api_hunyuan(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """腾讯混元 生图：OpenAI 兼容 /v1/images/generations"""
+    config = API_PROVIDER_CONFIGS["hunyuan"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": n_iter * batch_size,
+        "size": f"{width}x{height}",
+    }
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
+def call_api_spark(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """讯飞星火生图：OpenAI 兼容 /v1/images/generations"""
+    config = API_PROVIDER_CONFIGS["spark"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "prompt": prompt, "n": n_iter * batch_size}
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
+def call_api_siliconflow(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """硅基流动：OpenAI 兼容（image_size），响应为 {images:[{url}]}"""
+    config = API_PROVIDER_CONFIGS["siliconflow"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "prompt": prompt, "image_size": f"{width}x{height}", "batch_size": n_iter * batch_size}
+    sess = _make_session()
+    try:
+        resp = sess.post(config["base_url"], headers=headers, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), timeout=180)
+        resp.raise_for_status()
+        result = resp.json()
+    except requests.exceptions.HTTPError as e:
+        raise RuntimeError(f"硅基流动 API error {e.response.status_code if e.response is not None else '?'}: {(e.response.text if e.response is not None else '')[:400]}")
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        raise RuntimeError(f"硅基流动 网络错误: {e}")
+    images = []
+    for item in (result.get("images") or result.get("data") or []):
+        if isinstance(item, dict) and item.get("url"):
+            images.append(_download_image(item["url"]))
+    if not images:
+        raise RuntimeError(f"硅基流动未返回图片: {str(result)[:300]}")
+    return images
+
+
+def call_api_nvidia_nim(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """NVIDIA NIM：OpenAI 兼容 /v1/images/generations"""
+    config = API_PROVIDER_CONFIGS["nvidia_nim"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "prompt": prompt, "n": n_iter * batch_size, "size": f"{width}x{height}"}
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
+def call_api_stability(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """Stability AI v2beta：响应为原始图片字节（Accept: image/*）"""
+    model = model or "ultra"
+    url = f"https://api.stability.ai/v2beta/stable-image/generate/{model}"
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "image/*"}
+    form = {"prompt": prompt, "aspect_ratio": "1:1", "output_format": "png"}
+    sess = _make_session()
+    images = []
+    for _ in range(n_iter * batch_size):
+        try:
+            resp = sess.post(url, headers=headers, data=form, timeout=180)
+            resp.raise_for_status()
+        except requests.exceptions.HTTPError as e:
+            raise RuntimeError(f"Stability API error {e.response.status_code if e.response is not None else '?'}: {(e.response.text if e.response is not None else '')[:400]}")
+        images.append(Image.open(BytesIO(resp.content)))
+    return images
+
+
+def call_api_minimax(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """MiniMax 生图：响应 data.image_urls"""
+    config = API_PROVIDER_CONFIGS["minimax"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "prompt": prompt, "aspect_ratio": "1:1"}
+    sess = _make_session()
+    try:
+        resp = sess.post(config["base_url"], headers=headers, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), timeout=180)
+        resp.raise_for_status()
+        result = resp.json()
+    except requests.exceptions.HTTPError as e:
+        raise RuntimeError(f"MiniMax API error {e.response.status_code if e.response is not None else '?'}: {(e.response.text if e.response is not None else '')[:400]}")
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        raise RuntimeError(f"MiniMax 网络错误: {e}")
+    urls = (result.get("data") or {}).get("image_urls") or []
+    images = [_download_image(u) for u in urls]
+    if not images:
+        raise RuntimeError(f"MiniMax未返回图片: {str(result)[:300]}")
+    return images
+
+
+def call_api_ideogram(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """Ideogram：POST /generate，响应 data[].data[].base64"""
+    import base64 as _b64
+    config = API_PROVIDER_CONFIGS["ideogram"]
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    images = []
+    for _ in range(n_iter * batch_size):
+        payload = {"image_request": {"prompt": prompt, "model": model or "V_2", "aspect_ratio": "1:1"}}
+        try:
+            resp = _make_session().post(config["base_url"], headers=headers, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), timeout=180)
+            resp.raise_for_status()
+            result = resp.json()
+        except requests.exceptions.HTTPError as e:
+            raise RuntimeError(f"Ideogram API error {e.response.status_code if e.response is not None else '?'}: {(e.response.text if e.response is not None else '')[:400]}")
+        for block in result.get("data", []):
+            for item in block.get("data", []):
+                if item.get("base64"):
+                    images.append(Image.open(BytesIO(_b64.b64decode(item["base64"]))))
+    if not images:
+        raise RuntimeError("Ideogram未返回图片")
+    return images
+
+
 def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
     if provider == "modelscope":
         return call_api_modelscope(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
@@ -729,5 +1018,25 @@ def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key:
         return call_api_custom(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "zhipu":
         return call_api_zhipu(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "doubao":
+        return call_api_doubao(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "gemini":
+        return call_api_gemini(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "baidu":
+        return call_api_baidu(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "hunyuan":
+        return call_api_hunyuan(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "spark":
+        return call_api_spark(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "siliconflow":
+        return call_api_siliconflow(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "nvidia_nim":
+        return call_api_nvidia_nim(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "stability":
+        return call_api_stability(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "minimax":
+        return call_api_minimax(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "ideogram":
+        return call_api_ideogram(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     else:
         raise ValueError(f"Unknown API provider: {provider}")
