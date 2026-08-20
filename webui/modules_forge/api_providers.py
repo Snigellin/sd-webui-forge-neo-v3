@@ -104,10 +104,14 @@ class ApiProvider(Enum):
     pixapi = 3
     openai = 4
     novelai = 5
+    custom = 6
+    zhipu = 7
 
     @staticmethod
     def choices() -> list[str]:
-        return [p.name for p in ApiProvider]
+        # 自定义提供商固定排在所有供应商最下面
+        names = [p.name for p in ApiProvider]
+        return [n for n in names if n != "custom"] + (["custom"] if "custom" in names else [])
 
     @staticmethod
     def display_name(name: str) -> str:
@@ -117,6 +121,8 @@ class ApiProvider(Enum):
             "pixapi": "Pixapi.ai",
             "openai": "OpenAI (GPT-Image)",
             "novelai": "NovelAI",
+            "custom": "自定义提供商",
+            "zhipu": "智谱 (BigModel)",
         }
         return names.get(name, name)
 
@@ -176,6 +182,22 @@ API_PROVIDER_CONFIGS = {
             "nai-diffusion-3",
         ],
     },
+    "custom": {
+        "api_root": "",
+        "base_url": "",
+        "doc_url": "",
+        "fallback_models": [],
+    },
+    "zhipu": {
+        "api_root": "https://open.bigmodel.cn/api/paas/v4",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4/images/generations",
+        "doc_url": "https://docs.bigmodel.cn/cn/guide/develop/image/cogview",
+        "fallback_models": [
+            "cogview-4-250304",
+            "cogview-4",
+            "cogview-3-flash",
+        ],
+    },
 }
 
 
@@ -187,11 +209,15 @@ def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]
         return [], False
 
     api_root = config.get("api_root", "")
+    if provider == "custom":
+        # 自定义提供商：接口地址来自设置
+        import modules.shared as shared
+        api_root = (getattr(shared.opts, "forge_api_custom_base_url", "") or "").rstrip("/")
     if not api_root or not api_key:
         return [], False
 
-    # ModelScope / DashScope / NovelAI use curated model lists, not /v1/models
-    if provider in ("modelscope", "dashscope", "novelai"):
+    # ModelScope / DashScope / NovelAI / Zhipu use curated model lists, not /v1/models
+    if provider in ("modelscope", "dashscope", "novelai", "zhipu"):
         fallback = config.get("fallback_models", [])
         return fallback, False
 
@@ -619,6 +645,75 @@ def call_api_novelai(prompt: str, negative_prompt: str, api_key: str, model: str
     return images
 
 
+def call_api_custom(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """调用自定义 OpenAI 兼容提供商（接口地址由设置 forge_api_custom_base_url 提供）"""
+    import modules.shared as shared
+
+    base_url = (getattr(shared.opts, "forge_api_custom_base_url", "") or "").rstrip("/")
+    if not base_url:
+        raise RuntimeError("未配置自定义提供商接口地址（Settings -> Forge Hidden Options -> forge_api_custom_base_url）")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "n": n_iter * batch_size,
+        "size": f"{width}x{height}",
+    }
+    if negative_prompt:
+        payload["negative_prompt"] = negative_prompt
+
+    logger.info(f"Custom provider: {base_url}/images/generations")
+    return _call_openai_images_api(base_url + "/images/generations", headers, payload, n_iter * batch_size)
+
+
+def _zhipu_token(api_key: str) -> str:
+    """智谱 JWT：API Key 为 id.secret 时用 HS256 签名生成临时 token；否则原样返回。"""
+    import base64 as _b64
+    import hashlib
+    import hmac
+
+    api_key = (api_key or "").strip()
+    if "." not in api_key:
+        return api_key  # 已是 token 或直接可用
+    key_id, secret = api_key.split(".", 1)
+    now = int(time.time())
+
+    def b64url(data: bytes) -> str:
+        return _b64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    header = b64url(json.dumps({"alg": "HS256", "sign_type": "SIGN"}, separators=(",", ":")).encode("utf-8"))
+    payload = b64url(json.dumps({"api_key": key_id, "exp": now + 3600, "timestamp": now}, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header}.{payload}"
+    sig = b64url(hmac.new(secret.encode("utf-8"), signing_input.encode("utf-8"), hashlib.sha256).digest())
+    return f"{signing_input}.{sig}"
+
+
+def call_api_zhipu(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    """调用智谱 BigModel CogView（images/generations），鉴权用 id.secret 签名 JWT。"""
+    config = API_PROVIDER_CONFIGS["zhipu"]
+    token = _zhipu_token(api_key)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "prompt": prompt,
+    }
+    # cogview-4 系列支持 size；cogview-3-flash 固定尺寸不传
+    if model and "cogview-4" in model:
+        payload["size"] = f"{width}x{height}"
+    if n_iter * batch_size > 1:
+        payload["n"] = n_iter * batch_size
+
+    logger.info(f"Zhipu: model={model}, size={payload.get('size', 'default')}")
+    return _call_openai_images_api(config["base_url"], headers, payload, n_iter * batch_size)
+
+
 def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
     if provider == "modelscope":
         return call_api_modelscope(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
@@ -630,5 +725,9 @@ def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key:
         return call_api_openai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "novelai":
         return call_api_novelai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "custom":
+        return call_api_custom(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "zhipu":
+        return call_api_zhipu(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     else:
         raise ValueError(f"Unknown API provider: {provider}")

@@ -1858,3 +1858,12 @@ div.xyz_entries button.secondary {
     text-overflow: ellipsis !important;
     resize: none !important;
 }
+
+/* 自定义接口地址输入框：单行、不换行、超长裁剪 */
+#forge_api_custom_base textarea,
+#forge_api_custom_base input {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    resize: none !important;
+}

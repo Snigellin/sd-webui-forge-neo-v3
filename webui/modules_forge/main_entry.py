@@ -146,6 +146,7 @@ def make_checkpoint_manager_ui():
         label="API Model",
         choices=[],  # gradio 4 的 choices 必须为静态列表，运行时用 gr.update 填充
         value=lambda: ((shared.opts.forge_api_models_map or {}).get(shared.opts.forge_api_provider or "", {}) or {}).get("model", None),
+        allow_custom_value=True,  # 允许手动输入自定义模型名（不在刷新列表里也能用并保存）
         elem_id="forge_api_model",
     )
 
@@ -153,6 +154,23 @@ def make_checkpoint_manager_ui():
         value=ui_common.refresh_symbol,
         elem_id="forge_api_model_refresh",
         tooltip="从 API 刷新模型列表",
+    )
+
+    # 自定义提供商（选择 custom 时显示）：名称与接口地址，填写后固化到配置，启动时自动读取
+    ui_api_custom_name = gr.Textbox(
+        label="自定义提供商名称",
+        value=lambda: shared.opts.forge_api_custom_name or "",
+        placeholder="例如: MyProvider",
+        lines=1,
+        elem_id="forge_api_custom_name",
+    )
+    ui_api_custom_base = gr.Textbox(
+        label="自定义接口地址 (Base URL)",
+        value=lambda: shared.opts.forge_api_custom_base_url or "",
+        placeholder="例如: https://api.example.com/v1",
+        lines=1,      # 仅一行
+        max_lines=1,  # 不允许换行
+        elem_id="forge_api_custom_base",
     )
 
     # Apply initial visibility based on saved mode
@@ -166,6 +184,9 @@ def make_checkpoint_manager_ui():
     ui_api_key.visible = is_api_mode
     ui_api_model.visible = is_api_mode
     ui_api_model_refresh.visible = is_api_mode
+    _is_custom_provider = (shared.opts.forge_api_provider or "") == "custom"
+    ui_api_custom_name.visible = is_api_mode and _is_custom_provider
+    ui_api_custom_base.visible = is_api_mode and _is_custom_provider
 
     # --- 每个 Provider 独立 key：迁移旧值 + 启动时同步当前提供商 ---
     _keys_map = dict(shared.opts.forge_api_keys_map or {})
@@ -188,6 +209,7 @@ def make_checkpoint_manager_ui():
     # --- Wire mode toggle ---
     def on_mode_change(mode: str):
         is_local = (mode == "开源模型")
+        is_custom = (shared.opts.forge_api_provider or "") == "custom"
         shared.opts.set("forge_model_mode", "local" if is_local else "api")
         return [
             gr.update(visible=is_local),                                    # ui_forge_preset
@@ -199,13 +221,16 @@ def make_checkpoint_manager_ui():
             gr.update(visible=not is_local),                                # ui_api_key
             gr.update(visible=not is_local),                                # ui_api_model
             gr.update(visible=not is_local),                                # ui_api_model_refresh
+            gr.update(visible=not is_local and is_custom),                  # ui_api_custom_name
+            gr.update(visible=not is_local and is_custom),                  # ui_api_custom_base
         ]
 
     ui_model_mode.change(
         fn=on_mode_change,
         inputs=[ui_model_mode],
         outputs=[ui_forge_preset, ui_checkpoint, ui_vae, ui_refresh_checkpoint, ui_forge_unet_dtype,
-                 ui_api_provider, ui_api_key, ui_api_model, ui_api_model_refresh],
+                 ui_api_provider, ui_api_key, ui_api_model, ui_api_model_refresh,
+                 ui_api_custom_name, ui_api_custom_base],
         queue=False,
         show_progress=False,
     )
@@ -224,15 +249,18 @@ def make_checkpoint_manager_ui():
         # 加载该供应商已固化保存的模型列表与选中项（不重新请求 API，仅点刷新才重新获取）
         models_map = shared.opts.forge_api_models_map or {}
         entry = models_map.get(provider) or {}
+        is_custom = (provider == "custom")
         return [
             gr.update(choices=list(entry.get("models", []) or []), value=entry.get("model", None)),
             gr.update(value=api_key),
+            gr.update(visible=is_custom),                                   # ui_api_custom_name
+            gr.update(visible=is_custom),                                   # ui_api_custom_base
         ]
 
     ui_api_provider.change(
         fn=on_api_provider_change,
         inputs=[ui_api_provider],
-        outputs=[ui_api_model, ui_api_key],
+        outputs=[ui_api_model, ui_api_key, ui_api_custom_name, ui_api_custom_base],
         queue=False,
         show_progress=False,
     )
@@ -243,6 +271,11 @@ def make_checkpoint_manager_ui():
             models_map = dict(shared.opts.forge_api_models_map or {})
             entry = dict(models_map.get(provider) or {})
             entry["model"] = model or ""
+            # 手动输入的自定义模型名加入列表（固化显示，下次下拉可见）
+            models = list(entry.get("models", []) or [])
+            if model and model not in models:
+                models.append(model)
+                entry["models"] = models
             models_map[provider] = entry
             shared.opts.set("forge_api_models_map", models_map)
             shared.opts.set("forge_api_model", model or "")
@@ -276,6 +309,24 @@ def make_checkpoint_manager_ui():
         queue=False,
         show_progress=False,
     )
+
+    # 自定义提供商字段保存（填写后固化到配置文件，重启自动读取显示）
+    def on_custom_name_save(name: str):
+        try:
+            shared.opts.set("forge_api_custom_name", name or "")
+            shared.opts.save(shared.config_filename)
+        except Exception as e:
+            print(f"⚠️ 自定义提供商名称保存失败: {e}")
+
+    def on_custom_base_save(base: str):
+        try:
+            shared.opts.set("forge_api_custom_base_url", base or "")
+            shared.opts.save(shared.config_filename)
+        except Exception as e:
+            print(f"⚠️ 自定义接口地址保存失败: {e}")
+
+    ui_api_custom_name.change(fn=on_custom_name_save, inputs=[ui_api_custom_name], queue=False, show_progress=False)
+    ui_api_custom_base.change(fn=on_custom_base_save, inputs=[ui_api_custom_base], queue=False, show_progress=False)
 
     # --- Refresh API model list from remote ---
     def on_api_model_refresh(api_key_value: str):
