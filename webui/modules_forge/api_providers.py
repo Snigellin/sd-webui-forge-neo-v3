@@ -194,12 +194,17 @@ API_PROVIDER_CONFIGS = {
         "api_root": "https://image.novelai.net",
         "base_url": "https://image.novelai.net/ai/generate-image",
         "doc_url": "https://docs.novelai.net/image/generate.html",
+        # 写死可用模型列表（已实测可用）：动态获取/探测混入失效模型，暂时停用。
+        # 如官方发布新模型，在此追加模型名即可（或启用下方 fetch_novelai_models 动态获取）。
         "fallback_models": [
+            "nai-diffusion-5-full",
+            "nai-diffusion-5-curated",
             "nai-diffusion-4-5-full",
             "nai-diffusion-4-5-curated",
             "nai-diffusion-4-full",
             "nai-diffusion-4-curated",
             "nai-diffusion-3",
+            "nai-diffusion-3-furry",
         ],
     },
     "custom": {
@@ -310,13 +315,96 @@ API_PROVIDER_CONFIGS = {
     },
 }
 
+# 各提供商模型列表的动态获取配置（刷新模型时使用，模型列表不再写死）：
+#   models_path     - 覆盖默认的 /v1/models 端点路径
+#   models_auth     - bearer(默认) | jwt(智谱签名) | header(Gemini X-Goog-Api-Key)
+#   model_keywords  - 关键词过滤；空列表表示不过滤（该端点只返回图像模型）
+MODELS_FETCH_CONFIG = {
+    "dashscope": {"models_path": "/compatible-mode/v1/models"},
+    "zhipu": {"models_path": "/api/paas/v4/models", "models_auth": "jwt", "model_keywords": ["cogview", "image"]},
+    "doubao": {"models_path": "/api/v3/models", "model_keywords": ["seedream", "image"]},
+    "gemini": {"models_path": "/v1beta/models", "models_auth": "header", "model_keywords": ["image"]},
+    "baidu": {"models_path": "/v2/models", "model_keywords": ["qwen-image", "ernie-image", "ernie", "flux", "image"]},
+    "hunyuan": {"model_keywords": ["hunyuan-image"]},
+    "spark": {"model_keywords": ["spark-image", "image", "text2image"]},
+    "siliconflow": {"model_keywords": ["image", "flux", "kolors", "sdxl", "stable-diffusion", "sd3", "aura", "playground", "nano-banana", "krea", "seedream", "qwen-image"]},
+    "nvidia_nim": {"model_keywords": ["image", "flux", "sdxl", "stable-diffusion", "sd3", "nano-banana", "qwen-image", "veo", "canvas"]},
+    "stability": {"models_path": "/v1/engines/list", "model_keywords": ["ultra", "core", "sd3"]},
+    "minimax": {"model_keywords": ["image"]},
+    "ideogram": {"model_keywords": []},
+}
+
+# 默认关键词过滤（modelscope / dashscope / pixapi / openai / custom 等）
+DEFAULT_IMAGE_KEYWORDS = (
+    "image", "img", "dall-e", "flux", "stable-diffusion", "sdxl", "sd3",
+    "kandinsky", "ideogram", "pix", "krea", "kolors", "seedream", "cogview",
+    "hunyuan-image", "ernie-image", "qwen-image", "gemini", "aura", "playground",
+    "veo", "nano-banana", "spark-image",
+)
+
+
+def _novelai_gateway_url() -> str:
+    """解析 NovelAI2api 本地网关地址：优先环境变量，其次设置项，默认 127.0.0.1:18787。"""
+    import modules.shared as shared
+
+    url = (os.environ.get("NOVELAI_GATEWAY_URL") or "").strip()
+    if not url:
+        url = (getattr(shared.opts, "novelai_gateway_url", "") or "").strip()
+    return (url or "http://127.0.0.1:18787").rstrip("/")
+
+
+def fetch_novelai_models(api_key: str) -> tuple[list[str], bool]:
+    """【已停用】从本地 NovelAI2api 网关的 /api/models 拉取图像模型目录（动态，含最新模型如 V5）。
+
+    动态获取混入失效模型（如 inpainting 变体在 generate 下不可用），暂时注释停用；
+    NovelAI 走写死的可用模型列表（API_PROVIDER_CONFIGS["novelai"]["fallback_models"]）。
+    如需恢复：取消本函数与 fetch_models_from_api 中 novelai 分支的注释即可。
+    """
+    # gateway = _novelai_gateway_url()
+    # config = API_PROVIDER_CONFIGS.get("novelai") or {}
+    # fallback = config.get("fallback_models", [])
+    # try:
+    #     sess = _make_session()
+    #     resp = sess.get(
+    #         f"{gateway}/api/models",
+    #         headers={"Authorization": f"Bearer {api_key}"},
+    #         timeout=15,
+    #     )
+    #     if resp.status_code >= 400:
+    #         logger.warning(f"NovelAI 网关 /api/models 返回 {resp.status_code}: {resp.text[:200]}")
+    #         return fallback, False
+    #     result = resp.json()
+    #     data = result.get("data") or {}
+    #     image_models = [m.get("name") for m in (data.get("image") or []) if m.get("name")]
+    #     if not image_models:
+    #         logger.warning("NovelAI 网关未返回图像模型，使用预设列表")
+    #         return fallback, False
+    #     logger.info(f"从 NovelAI 网关获取 {len(image_models)} 个图像模型")
+    #     return sorted(image_models), True
+    # except Exception as e:
+    #     logger.warning(f"从 NovelAI 网关获取模型失败: {e}，使用预设列表")
+    #     return fallback, False
+    config = API_PROVIDER_CONFIGS.get("novelai") or {}
+    fallback = config.get("fallback_models", [])
+    return fallback, False
+
 
 def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]:
-    """Fetch available models from the API's /v1/models endpoint.
-    Returns (models, from_api) where from_api=True if list came from API, False if fallback."""
+    """动态获取提供商可用模型列表（不写死）；获取失败或识别不到图像模型时回退到预设列表。
+
+    Returns (models, from_api) where from_api=True if list came from API, False if fallback.
+    """
     config = API_PROVIDER_CONFIGS.get(provider)
     if not config:
         return [], False
+
+    # NovelAI：动态获取【已停用】（动态列表混入失效模型），直接返回写死的可用模型列表。
+    # 如需恢复动态获取：取消下面的注释，并启用 fetch_novelai_models 内代码。
+    # if provider == "novelai":
+    #     return fetch_novelai_models(api_key)
+    if provider == "novelai":
+        fallback = config.get("fallback_models", [])
+        return fallback, False
 
     api_root = config.get("api_root", "")
     if provider == "custom":
@@ -326,16 +414,18 @@ def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]
     if not api_root or not api_key:
         return [], False
 
-    # 使用预设模型列表的提供商，不走 /v1/models
-    if provider in ("modelscope", "dashscope", "novelai", "zhipu", "doubao", "gemini", "baidu", "hunyuan", "spark", "siliconflow", "nvidia_nim", "stability", "minimax", "ideogram"):
-        fallback = config.get("fallback_models", [])
-        return fallback, False
+    fetch_cfg = MODELS_FETCH_CONFIG.get(provider, {})
+    url = f"{api_root}{fetch_cfg.get('models_path', '/v1/models')}"
+    auth = fetch_cfg.get("models_auth", "bearer")
+    keywords = fetch_cfg.get("model_keywords", DEFAULT_IMAGE_KEYWORDS)
 
-    # Pixapi and OpenAI use /v1/models endpoint
-    url = f"{api_root}/v1/models"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-    }
+    headers = {"Content-Type": "application/json"}
+    if auth == "jwt":
+        headers["Authorization"] = f"Bearer {_zhipu_token(api_key)}"
+    elif auth == "header":
+        headers["X-Goog-Api-Key"] = api_key
+    else:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     logger.info(f"Fetching models from {url}")
     try:
@@ -343,38 +433,68 @@ def fetch_models_from_api(provider: str, api_key: str) -> tuple[list[str], bool]
         resp = sess.get(url, headers=headers, timeout=30)
         resp.raise_for_status()
         result = resp.json()
-        logger.debug(f"Raw /v1/models response: {json.dumps(result, ensure_ascii=False)[:1000]}")
+        logger.debug(f"Raw {provider} models response: {json.dumps(result, ensure_ascii=False)[:1000]}")
     except Exception as e:
-        logger.warning(f"Failed to fetch models from API: {e}")
-        fallback = config.get("fallback_models", [])
-        return fallback, False
+        logger.warning(f"Failed to fetch models from {provider} API: {e}")
+        return config.get("fallback_models", []), False
 
-    # Parse OpenAI-compatible /v1/models response: { "data": [ { "id": "xxx", ... }, ... ] }
-    image_models = []
-    if "data" in result and isinstance(result["data"], list):
-        for item in result["data"]:
-            if isinstance(item, dict) and "id" in item:
-                model_id = item["id"]
-                # If the API provides a category field, use it to filter image models
-                category = item.get("category", "")
-                if category:
-                    if category.lower() == "image":
-                        image_models.append(model_id)
-                # Otherwise, use heuristic keyword matching
-                else:
-                    image_keywords = {"image", "img", "dall-e", "flux", "stable-diffusion", "kandinsky", "ideogram", "pix", "gemini"}
-                    if any(kw in model_id.lower() for kw in image_keywords):
-                        image_models.append(model_id)
-
+    image_models = extract_image_models(provider, result, keywords)
     if not image_models:
-        # If the API returned models but none are image-related (e.g. ModelScope returns only text models),
-        # use the curated fallback list instead
-        logger.warning("No image-generation models identified from API, using fallback")
-        fallback = config.get("fallback_models", [])
-        return fallback, False
+        logger.warning(f"{provider}: 未从 API 识别出图像模型，使用预设列表")
+        return config.get("fallback_models", []), False
 
-    logger.info(f"Fetched {len(image_models)} image models from API")
+    logger.info(f"Fetched {len(image_models)} image models from {provider} API")
     return sorted(image_models), True
+
+
+def extract_image_models(provider: str, result: dict, keywords) -> list[str]:
+    """从模型列表响应中提取图像生成模型 ID（按提供商适配解析与过滤）。"""
+    ids: list[str] = []
+
+    # Gemini: {"models": [{"name": "models/gemini-2.5-flash-image", "supportedGenerationMethods": [...]}]}
+    if provider == "gemini" and isinstance(result.get("models"), list):
+        for item in result["models"]:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "")).removeprefix("models/")
+            if not name:
+                continue
+            methods = item.get("supportedGenerationMethods") or []
+            if "generateImages" in methods or "image" in name.lower():
+                ids.append(name)
+        return ids
+
+    # Stability legacy engines: {"data": [{"id": "...", "type": "STABLE_DIFFUSION"}]}
+    if provider == "stability":
+        data = result.get("data")
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict) and item.get("id"):
+                    ids.append(str(item["id"]))
+        return ids
+
+    # OpenAI 兼容: {"data": [{"id": "...", "category": "image"}]}
+    raw_ids: list[str] = []
+    category_map: dict[str, str] = {}
+    if isinstance(result.get("data"), list):
+        for item in result["data"]:
+            if isinstance(item, dict) and item.get("id"):
+                mid = str(item["id"])
+                raw_ids.append(mid)
+                category_map[mid] = str(item.get("category", "") or "")
+
+    if raw_ids and any(v.lower() == "image" for v in category_map.values()):
+        # 有 image 分类字段时按分类过滤
+        return [mid for mid in raw_ids if category_map.get(mid, "").lower() == "image"]
+
+    if not raw_ids:
+        return []
+
+    if not keywords:
+        return raw_ids  # 空关键词 = 不过滤（如 Ideogram 只返回图像模型）
+
+    kept = [mid for mid in raw_ids if any(kw.lower() in mid.lower() for kw in keywords)]
+    return kept
 
 
 def call_api_modelscope(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
@@ -702,13 +822,13 @@ def call_api_novelai(prompt: str, negative_prompt: str, api_key: str, model: str
     """
     import base64 as _b64
 
-    gateway = os.environ.get("NOVELAI_GATEWAY_URL", "http://127.0.0.1:18787").rstrip("/")
+    gateway = _novelai_gateway_url()
     neg = (negative_prompt or "").strip() or NAI_DEFAULT_UC
 
     payload = {
         "prompt": (prompt or "").strip(),
         "negative_prompt": neg,
-        "model": model or "nai-diffusion-4-5-full",
+        "model": model or "nai-diffusion-5-full",
         "action": "generate",
         "width": width or 1024,
         "height": height or 1024,
