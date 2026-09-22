@@ -1867,3 +1867,63 @@ div.xyz_entries button.secondary {
     text-overflow: ellipsis !important;
     resize: none !important;
 }
+
+
+#mmw_modal,
+.mmw-modal-overlay {
+    display: none !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 10000 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: 100vw !important;
+    max-height: 100vh !important;
+    min-width: 100vw !important;
+    min-height: 100vh !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: auto !important;
+    background: rgba(20, 20, 20, 0.65) !important;
+    pointer-events: none !important;
+}
+
+#mmw_modal.mmw-open,
+.mmw-modal-overlay.mmw-open {
+    display: block !important;
+}
+
+#mmw_modal .mmw-modal-panel,
+#mmw_modal > .gr-group,
+.mmw-modal-overlay .mmw-modal-panel,
+.mmw-modal-overlay > .gr-group {
+    position: absolute !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    width: min(760px, 92vw) !important;
+    max-height: 88vh !important;
+    overflow: auto !important;
+    pointer-events: auto !important;
+    box-sizing: border-box !important;
+    padding: 1.2em !important;
+    background: var(--body-background-fill, #1f1f1f) !important;
+    border: 1px solid var(--border-color-primary, #444) !important;
+    border-radius: 10px !important;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5) !important;
+}
+
+
+#mmw_actions.mmw-actions-row {
+    flex-basis: 100% !important;
+    width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+}
+
+#mmw_actions.mmw-actions-row button {
+    flex: 1 1 120px !important;
+    min-width: 120px !important;
+}

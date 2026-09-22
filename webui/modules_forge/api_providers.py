@@ -77,6 +77,28 @@ def clear_reference_images() -> None:
     _reference_images = []
 
 
+_last_generated_image = None
+_mmw_base_image = None
+
+
+def set_last_generated_image(image: Image.Image) -> None:
+    global _last_generated_image
+    _last_generated_image = image
+
+
+def get_last_generated_image():
+    return _last_generated_image
+
+
+def set_mmw_base_image(image: Image.Image) -> None:
+    global _mmw_base_image
+    _mmw_base_image = image
+
+
+def get_mmw_base_image():
+    return _mmw_base_image
+
+
 def _pil_to_data_url(img: Image.Image) -> str:
     """Convert a PIL Image to a compressed base64 data URL."""
     import base64
@@ -115,6 +137,7 @@ class ApiProvider(Enum):
     stability = 15
     minimax = 16
     ideogram = 17
+    mmw = 18
     custom = 6
 
     @staticmethod
@@ -142,6 +165,7 @@ class ApiProvider(Enum):
             "stability": "Stability AI",
             "minimax": "MiniMax",
             "ideogram": "Ideogram",
+            "mmw": "api.mmw.ink/nai",
             "custom": "自定义提供商",
         }
         return names.get(name, name)
@@ -205,6 +229,21 @@ API_PROVIDER_CONFIGS = {
             "nai-diffusion-4-curated",
             "nai-diffusion-3",
             "nai-diffusion-3-furry",
+        ],
+    },
+    "mmw": {
+        "api_root": "https://api.mmw.ink/nai",
+        "base_url": "https://api.mmw.ink/nai/v1/images/generations",
+        "doc_url": "https://studio.mmw.ink/novelai-byok/",
+        "fallback_models": [
+            "nai-diffusion-5-full",
+            "nai-diffusion-5-curated",
+            "nai-diffusion-4-5-full",
+            "nai-diffusion-4-5-curated",
+            "nai-diffusion-4-full",
+            "nai-diffusion-4-curated-preview",
+            "nai-diffusion-3",
+            "nai-diffusion-furry-3",
         ],
     },
     "custom": {
@@ -332,6 +371,7 @@ MODELS_FETCH_CONFIG = {
     "stability": {"models_path": "/v1/engines/list", "model_keywords": ["ultra", "core", "sd3"]},
     "minimax": {"model_keywords": ["image"]},
     "ideogram": {"model_keywords": []},
+    "mmw": {"models_path": "/v1/models", "model_keywords": []},
 }
 
 # 默认关键词过滤（modelscope / dashscope / pixapi / openai / custom 等）
@@ -875,6 +915,179 @@ def call_api_novelai(prompt: str, negative_prompt: str, api_key: str, model: str
     return images
 
 
+def call_api_mmw(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
+    import base64 as _b64
+
+    config = API_PROVIDER_CONFIGS["mmw"]
+    url = config["base_url"]
+    neg = (negative_prompt or "").strip() or NAI_DEFAULT_UC
+    n_samples = max(1, (n_iter or 1) * (batch_size or 1))
+    nai = {
+        "action": "generate",
+        "steps": 28,
+        "scale": 5,
+        "sampler": "k_euler_ancestral",
+        "seed": 0,
+        "n_samples": n_samples,
+    }
+    payload = {
+        "prompt": (prompt or "").strip(),
+        "negative_prompt": neg,
+        "model": model or "nai-diffusion-5-full",
+        "size": f"{width or 1024}x{height or 1024}",
+        "width": width or 1024,
+        "height": height or 1024,
+        "response_format": "b64_json",
+        "nai": nai,
+    }
+
+    session = _make_session()
+    try:
+        resp = session.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            timeout=300,
+        )
+    except requests.exceptions.ConnectionError as e:
+        logger.error(f"mmw connection error: {e}")
+        raise RuntimeError(f"api.mmw.ink/nai 不可达: {e}")
+    except requests.exceptions.Timeout as e:
+        logger.error(f"mmw timeout: {e}")
+        raise RuntimeError(f"api.mmw.ink/nai 请求超时: {e}")
+
+    if resp.status_code >= 400:
+        raise RuntimeError(f"api.mmw.ink/nai 错误 {resp.status_code}: {resp.text[:500]}")
+
+    try:
+        result = resp.json()
+    except Exception as e:
+        raise RuntimeError(f"api.mmw.ink/nai 响应解析失败: {e}")
+
+    images = []
+    for item in result.get("data", []) or []:
+        b64 = item.get("b64_json") if isinstance(item, dict) else None
+        if b64:
+            try:
+                images.append(Image.open(BytesIO(_b64.b64decode(b64))))
+            except Exception as e:
+                logger.warning(f"mmw image decode failed: {e}")
+    if not images:
+        raise RuntimeError("api.mmw.ink/nai 未返回图片")
+    set_last_generated_image(images[0])
+    return images
+
+
+def _pil_to_mmw_b64(img: Image.Image) -> str:
+    import base64 as _b64
+    buf = BytesIO()
+    out = img.convert("RGBA") if img.mode in ("RGBA", "P") else img.convert("RGB")
+    out.save(buf, format="PNG")
+    return _b64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def call_api_mmw_action(action: str, image: Image.Image, api_key: str, model: str, prompt: str = "", negative_prompt: str = "", width: int = None, height: int = None, strength: float = None, noise: float = None, n_samples: int = 1, seed: int = 0, upscale_factor: int = 2, director_tool: str = "", mask: Image.Image = None, director_prompt: str = "", defry: int = 0) -> list[Image.Image]:
+    import base64 as _b64
+
+    config = API_PROVIDER_CONFIGS["mmw"]
+    url = config["base_url"]
+    neg = (negative_prompt or "").strip() or NAI_DEFAULT_UC
+    image_b64 = _pil_to_mmw_b64(image)
+    if width is None or height is None:
+        width, height = image.size
+    nai = {
+        "action": "generate",
+        "steps": 28,
+        "scale": 5,
+        "sampler": "k_euler_ancestral",
+        "seed": max(0, int(seed or 0)),
+        "n_samples": max(1, int(n_samples or 1)),
+        "image": image_b64,
+    }
+    if action == "enhance":
+        nai["action"] = "img2img"
+        nai["strength"] = 0.2
+        nai["noise"] = 0.0
+    elif action == "variations":
+        nai["action"] = "img2img"
+        nai["strength"] = 0.5
+        nai["noise"] = 0.0
+        nai["n_samples"] = max(1, int(n_samples or 3))
+    elif action == "upscale":
+        nai["action"] = "upscale"
+        nai["upscale_factor"] = max(2, int(upscale_factor or 2))
+        nai.pop("steps", None)
+        nai.pop("scale", None)
+        nai.pop("sampler", None)
+    elif action == "inpaint":
+        if mask is None:
+            raise RuntimeError("局部重绘需要遮罩图片")
+        nai["action"] = "infill"
+        nai["mask"] = _pil_to_mmw_b64(mask)
+        nai["add_original_image"] = True
+    elif action == "director":
+        nai["action"] = director_tool or "augment-bg-removal"
+        nai["defry"] = int(defry or 0)
+        if director_prompt:
+            nai["augment_prompt"] = director_prompt
+    elif action.startswith("augment-"):
+        nai["action"] = action
+        nai["defry"] = int(defry or 0)
+        if director_prompt:
+            nai["augment_prompt"] = director_prompt
+    if strength is not None and nai["action"] == "img2img":
+        nai["strength"] = float(strength)
+    if noise is not None and nai["action"] == "img2img":
+        nai["noise"] = float(noise)
+
+    payload = {
+        "prompt": (prompt or "").strip(),
+        "negative_prompt": neg,
+        "model": model or "nai-diffusion-5-full",
+        "size": f"{width}x{height}",
+        "width": width,
+        "height": height,
+        "response_format": "b64_json",
+        "nai": nai,
+    }
+
+    session = _make_session()
+    try:
+        resp = session.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            timeout=300,
+        )
+    except requests.exceptions.ConnectionError as e:
+        logger.error(f"mmw action connection error: {e}")
+        raise RuntimeError(f"api.mmw.ink/nai 不可达: {e}")
+    except requests.exceptions.Timeout as e:
+        logger.error(f"mmw action timeout: {e}")
+        raise RuntimeError(f"api.mmw.ink/nai 请求超时: {e}")
+
+    if resp.status_code >= 400:
+        raise RuntimeError(f"api.mmw.ink/nai 错误 {resp.status_code}: {resp.text[:500]}")
+
+    try:
+        result = resp.json()
+    except Exception as e:
+        raise RuntimeError(f"api.mmw.ink/nai 响应解析失败: {e}")
+
+    images = []
+    for item in result.get("data", []) or []:
+        b64 = item.get("b64_json") if isinstance(item, dict) else None
+        if b64:
+            try:
+                images.append(Image.open(BytesIO(_b64.b64decode(b64))))
+            except Exception as e:
+                logger.warning(f"mmw action image decode failed: {e}")
+    if not images:
+        raise RuntimeError("api.mmw.ink/nai 未返回图片")
+    set_last_generated_image(images[0])
+    return images
+
+
 def call_api_custom(prompt: str, negative_prompt: str, api_key: str, model: str, width: int, height: int, n_iter: int, batch_size: int, reference_images: list[Image.Image] = None) -> list[Image.Image]:
     """调用自定义 OpenAI 兼容提供商（接口地址由设置 forge_api_custom_base_url 提供）"""
     import modules.shared as shared
@@ -1134,6 +1347,8 @@ def generate_with_api(provider: str, prompt: str, negative_prompt: str, api_key:
         return call_api_openai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "novelai":
         return call_api_novelai(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
+    elif provider == "mmw":
+        return call_api_mmw(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "custom":
         return call_api_custom(prompt, negative_prompt, api_key, model, width, height, n_iter, batch_size, reference_images)
     elif provider == "zhipu":

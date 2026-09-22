@@ -1,5 +1,6 @@
 import logging
 import os.path
+from functools import partial
 
 import gradio as gr
 import torch
@@ -19,7 +20,16 @@ from modules import (
     ui_common,
 )
 from modules_forge.presets import PresetArch, is_video, use_distill, use_shift
-from modules_forge.api_providers import ApiProvider, fetch_models_from_api, set_session_api_key, get_session_api_key
+from modules_forge.api_providers import (
+    ApiProvider,
+    fetch_models_from_api,
+    set_session_api_key,
+    get_session_api_key,
+    get_last_generated_image,
+    set_last_generated_image,
+    set_mmw_base_image,
+    call_api_mmw_action,
+)
 
 logger = logging.getLogger("ui_models")
 setup_logger(logger)
@@ -173,6 +183,53 @@ def make_checkpoint_manager_ui():
         elem_id="forge_api_custom_base",
     )
 
+    mmw_action_titles = {
+        "enhance": "精修",
+        "variations": "生成变体",
+        "upscale": "放大",
+        "base": "设为底图",
+        "edit": "编辑图片",
+        "inpaint": "局部重绘",
+        "director": "Director Tools",
+    }
+    mmw_director_tools = {
+        "去背景": "augment-bg-removal",
+        "线稿": "augment-lineart",
+        "草图": "augment-sketch",
+        "上色": "augment-colorize",
+        "表情": "augment-emotion",
+        "去杂物": "augment-declutter",
+    }
+
+    ui_mmw_actions = gr.Row(visible=False, elem_id="mmw_actions", elem_classes=["mmw-actions-row"])
+    with ui_mmw_actions:
+        mmw_action_buttons = {}
+        for _action, _title in mmw_action_titles.items():
+            mmw_action_buttons[_action] = gr.Button(_title, size="sm")
+
+    mmw_action_state = gr.State("")
+    ui_mmw_modal = gr.Group(visible=True, elem_classes=["mmw-modal-overlay"], elem_id="mmw_modal")
+    with ui_mmw_modal:
+        with gr.Group(elem_classes=["mmw-modal-panel"]):
+            with gr.Row():
+                ui_mmw_title = gr.Markdown("mmw 后处理")
+                ui_mmw_close = gr.Button("关闭", size="sm", scale=0)
+            ui_mmw_source = gr.Radio(choices=["使用生成的图片", "用户上传"], value="使用生成的图片", label="图片来源")
+            ui_mmw_upload_image = gr.Image(label="上传图片", type="pil", sources=["upload", "clipboard"], visible=False)
+            ui_mmw_prompt = gr.Textbox(label="Prompt", lines=2)
+            ui_mmw_negative = gr.Textbox(label="Negative Prompt", lines=2)
+            with gr.Row():
+                ui_mmw_strength = gr.Slider(0.0, 1.0, value=0.2, step=0.05, label="强度", visible=False, elem_id="mmw_field_strength")
+                ui_mmw_samples = gr.Slider(1, 4, value=1, step=1, label="数量", visible=False, elem_id="mmw_field_samples")
+                ui_mmw_upscale = gr.Dropdown(choices=[2, 4], value=2, label="放大倍率", visible=False, elem_id="mmw_field_upscale")
+                ui_mmw_defry = gr.Slider(0, 4, value=0, step=1, label="Defry", visible=False, elem_id="mmw_field_defry")
+            ui_mmw_director_tool = gr.Dropdown(choices=list(mmw_director_tools.keys()), value=list(mmw_director_tools.keys())[0], label="Director Tool", visible=False, elem_id="mmw_field_director")
+            ui_mmw_mask = gr.Image(label="遮罩（上传黑白图，白色为重绘区域）", type="pil", sources=["upload", "clipboard"], visible=False, elem_id="mmw_field_mask")
+            ui_mmw_editor = gr.Image(label="编辑图片（上传替换）", type="pil", sources=["upload", "clipboard"], visible=False, elem_id="mmw_field_editor")
+            ui_mmw_run = gr.Button("执行", variant="primary")
+            ui_mmw_status = gr.Markdown("")
+            ui_mmw_result = gr.Gallery(label="结果", columns=4)
+
     # Apply initial visibility based on saved mode
     is_api_mode = (shared.opts.forge_model_mode == "api")
     ui_forge_preset.visible = not is_api_mode
@@ -185,8 +242,10 @@ def make_checkpoint_manager_ui():
     ui_api_model.visible = is_api_mode
     ui_api_model_refresh.visible = is_api_mode
     _is_custom_provider = (shared.opts.forge_api_provider or "") == "custom"
+    _is_mmw_provider = (shared.opts.forge_api_provider or "") == "mmw"
     ui_api_custom_name.visible = is_api_mode and _is_custom_provider
     ui_api_custom_base.visible = is_api_mode and _is_custom_provider
+    ui_mmw_actions.visible = is_api_mode and _is_mmw_provider
 
     # --- 每个 Provider 独立 key：迁移旧值 + 启动时同步当前提供商 ---
     _keys_map = dict(shared.opts.forge_api_keys_map or {})
@@ -210,19 +269,21 @@ def make_checkpoint_manager_ui():
     def on_mode_change(mode: str):
         is_local = (mode == "开源模型")
         is_custom = (shared.opts.forge_api_provider or "") == "custom"
+        is_mmw = (shared.opts.forge_api_provider or "") == "mmw"
         shared.opts.set("forge_model_mode", "local" if is_local else "api")
         return [
-            gr.update(visible=is_local),                                    # ui_forge_preset
-            gr.update(visible=is_local),                                    # ui_checkpoint
-            gr.update(visible=is_local),                                    # ui_vae
-            gr.update(visible=is_local),                                    # ui_refresh_checkpoint
-            gr.update(visible=is_local),                                    # ui_forge_unet_dtype
-            gr.update(visible=not is_local),                                # ui_api_provider
-            gr.update(visible=not is_local),                                # ui_api_key
-            gr.update(visible=not is_local),                                # ui_api_model
-            gr.update(visible=not is_local),                                # ui_api_model_refresh
-            gr.update(visible=not is_local and is_custom),                  # ui_api_custom_name
-            gr.update(visible=not is_local and is_custom),                  # ui_api_custom_base
+            gr.update(visible=is_local),
+            gr.update(visible=is_local),
+            gr.update(visible=is_local),
+            gr.update(visible=is_local),
+            gr.update(visible=is_local),
+            gr.update(visible=not is_local),
+            gr.update(visible=not is_local),
+            gr.update(visible=not is_local),
+            gr.update(visible=not is_local),
+            gr.update(visible=not is_local and is_custom),
+            gr.update(visible=not is_local and is_custom),
+            gr.update(visible=not is_local and is_mmw),
         ]
 
     ui_model_mode.change(
@@ -230,9 +291,10 @@ def make_checkpoint_manager_ui():
         inputs=[ui_model_mode],
         outputs=[ui_forge_preset, ui_checkpoint, ui_vae, ui_refresh_checkpoint, ui_forge_unet_dtype,
                  ui_api_provider, ui_api_key, ui_api_model, ui_api_model_refresh,
-                 ui_api_custom_name, ui_api_custom_base],
+                 ui_api_custom_name, ui_api_custom_base, ui_mmw_actions],
         queue=False,
         show_progress=False,
+        _js="() => { const el = document.getElementById('mmw_modal'); if (el) el.classList.remove('mmw-open'); }",
     )
 
     # --- Wire API provider change ---
@@ -250,19 +312,22 @@ def make_checkpoint_manager_ui():
         models_map = shared.opts.forge_api_models_map or {}
         entry = models_map.get(provider) or {}
         is_custom = (provider == "custom")
+        is_mmw = (provider == "mmw")
         return [
             gr.update(choices=list(entry.get("models", []) or []), value=entry.get("model", None)),
             gr.update(value=api_key),
-            gr.update(visible=is_custom),                                   # ui_api_custom_name
-            gr.update(visible=is_custom),                                   # ui_api_custom_base
+            gr.update(visible=is_custom),
+            gr.update(visible=is_custom),
+            gr.update(visible=is_mmw),
         ]
 
     ui_api_provider.change(
         fn=on_api_provider_change,
         inputs=[ui_api_provider],
-        outputs=[ui_api_model, ui_api_key, ui_api_custom_name, ui_api_custom_base],
+        outputs=[ui_api_model, ui_api_key, ui_api_custom_name, ui_api_custom_base, ui_mmw_actions],
         queue=False,
         show_progress=False,
+        _js="() => { const el = document.getElementById('mmw_modal'); if (el) el.classList.remove('mmw-open'); }",
     )
 
     def on_api_model_change(model: str):
@@ -368,6 +433,165 @@ def make_checkpoint_manager_ui():
         inputs=[ui_api_key],
         outputs=[ui_api_model],
         queue=False,
+        show_progress=True,
+    )
+
+    def _extract_pil(value):
+        if value is None:
+            return None
+        if isinstance(value, dict):
+            for _key in ("composite", "image", "mask"):
+                _item = value.get(_key)
+                if _item is not None:
+                    return _item
+            return None
+        return value
+
+    mmw_field_ids = [
+        "mmw_field_strength",
+        "mmw_field_samples",
+        "mmw_field_upscale",
+        "mmw_field_defry",
+        "mmw_field_director",
+        "mmw_field_mask",
+        "mmw_field_editor",
+    ]
+    mmw_action_fields = {
+        "enhance": ["mmw_field_strength"],
+        "variations": ["mmw_field_strength", "mmw_field_samples"],
+        "upscale": ["mmw_field_upscale"],
+        "base": [],
+        "edit": ["mmw_field_editor"],
+        "inpaint": ["mmw_field_mask"],
+        "director": ["mmw_field_director", "mmw_field_defry"],
+    }
+
+    def _mmw_js(action: str):
+        all_fields = repr(mmw_field_ids)
+        show_fields = repr(mmw_action_fields.get(action, []))
+        return (
+            "() => {"
+            " const modal = document.getElementById('mmw_modal'); if (modal) modal.classList.add('mmw-open');"
+            f" const all = {all_fields};"
+            " all.forEach(id => { const e = document.getElementById(id); if (e) e.style.display = 'none'; });"
+            f" const show = {show_fields};"
+            " show.forEach(id => { const e = document.getElementById(id); if (e) e.style.display = ''; });"
+            " }"
+        )
+
+    mmw_open_outputs = [
+        mmw_action_state,
+        ui_mmw_title,
+        ui_mmw_source,
+        ui_mmw_upload_image,
+        ui_mmw_result,
+        ui_mmw_status,
+    ]
+
+    def _mmw_open(action: str):
+        return (
+            action,
+            gr.update(value=f"### {mmw_action_titles.get(action, action)}"),
+            gr.update(value="使用生成的图片"),
+            gr.update(value=None, visible=False),
+            gr.update(value=[]),
+            gr.update(value=""),
+        )
+
+    def _mmw_close():
+        return None
+
+    def _mmw_source_change(source: str):
+        _generated = source == "使用生成的图片"
+        return gr.update(visible=not _generated)
+
+    def _mmw_run(action, source, upload_image, prompt, negative, strength, samples, upscale, defry, director_tool, mask_value, editor_value):
+        try:
+            _image = get_last_generated_image() if source == "使用生成的图片" else _extract_pil(upload_image)
+            if _image is None:
+                gr.Warning("请选择或上传图片")
+                return gr.update(), gr.update()
+            if action == "base":
+                set_mmw_base_image(_image)
+                return gr.update(value=[_image]), gr.update(value="已设为底图")
+            if action == "edit":
+                _edited = _extract_pil(editor_value) or _image
+                set_last_generated_image(_edited)
+                return gr.update(value=[_edited]), gr.update(value="已保存编辑结果")
+            _api_key = ((shared.opts.forge_api_keys_map or {}).get("mmw", "") or get_session_api_key() or getattr(shared.opts, "forge_api_key", "") or "").strip()
+            if not _api_key:
+                gr.Warning("请先填写 mmw 的 API Key")
+                return gr.update(), gr.update(value="缺少 API Key")
+            _model = getattr(shared.opts, "forge_api_model", "") or "nai-diffusion-5-full"
+            _width, _height = _image.size
+            _kwargs = {
+                "api_key": _api_key,
+                "model": _model,
+                "prompt": prompt or "",
+                "negative_prompt": negative or "",
+                "width": _width,
+                "height": _height,
+            }
+            if action == "inpaint":
+                _mask = mask_value.get("mask") if isinstance(mask_value, dict) else mask_value
+                if _mask is None:
+                    gr.Warning("局部重绘需要遮罩")
+                    return gr.update(), gr.update(value="缺少遮罩")
+                _images = call_api_mmw_action("inpaint", _image, mask=_mask, **_kwargs)
+            elif action == "director":
+                _images = call_api_mmw_action(
+                    "director",
+                    _image,
+                    director_tool=mmw_director_tools.get(director_tool, "augment-bg-removal"),
+                    director_prompt=prompt or "",
+                    defry=int(defry or 0),
+                    **_kwargs,
+                )
+            else:
+                if action == "enhance":
+                    _strength, _samples = 0.2, 1
+                elif action == "variations":
+                    _strength, _samples = 0.5, 3
+                else:
+                    _strength, _samples = float(strength or 0), int(samples or 1)
+                _images = call_api_mmw_action(
+                    action,
+                    _image,
+                    strength=_strength,
+                    noise=0.0,
+                    n_samples=_samples,
+                    upscale_factor=int(upscale or 2),
+                    **_kwargs,
+                )
+            return gr.update(value=_images), gr.update(value=f"完成，共 {len(_images)} 张")
+        except Exception as e:
+            logger.exception("mmw action failed")
+            gr.Warning(str(e))
+            return gr.update(), gr.update(value=f"失败: {e}")
+
+    for _action, _button in mmw_action_buttons.items():
+        _button.click(
+            fn=partial(_mmw_open, action=_action),
+            inputs=[],
+            outputs=mmw_open_outputs,
+            queue=False,
+            show_progress=False,
+            _js=_mmw_js(_action),
+        )
+
+    ui_mmw_close.click(
+        fn=_mmw_close,
+        inputs=[],
+        outputs=[],
+        queue=False,
+        show_progress=False,
+        _js="() => { const el = document.getElementById('mmw_modal'); if (el) el.classList.remove('mmw-open'); }",
+    )
+    ui_mmw_source.change(fn=_mmw_source_change, inputs=[ui_mmw_source], outputs=[ui_mmw_upload_image], queue=False, show_progress=False)
+    ui_mmw_run.click(
+        fn=_mmw_run,
+        inputs=[mmw_action_state, ui_mmw_source, ui_mmw_upload_image, ui_mmw_prompt, ui_mmw_negative, ui_mmw_strength, ui_mmw_samples, ui_mmw_upscale, ui_mmw_defry, ui_mmw_director_tool, ui_mmw_mask, ui_mmw_editor],
+        outputs=[ui_mmw_result, ui_mmw_status],
         show_progress=True,
     )
 
